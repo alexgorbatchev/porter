@@ -4,7 +4,7 @@ description: Inspect and terminate Linux listening TCP processes whose current w
 author: alexgorbatchev
 metadata:
   created_on: 2026-10-14 15:12
-  last_modified: 2026-11-22 14:18
+  last_modified: 2026-11-29 01:00
   status: current
 ---
 
@@ -18,9 +18,9 @@ Commands inside this directory appear relative to it; external executable paths 
 
 `porter --version` or `porter -V` prints the raw package version and newline; `--version` has type bool, defaults to false, and is exclusive with other options. `porter --help` or `porter -h` prints help; `--help` has type bool and defaults to false.
 
-`porter help` prints root help, `porter help skill` prints skill-command help, and `porter help help` prints generated-help help. `porter skill --help` prints skill-command help. There are no completion commands.
+`porter help` prints root help, `porter help skill` prints skill-command help, and `porter help help` prints generated-help help. `porter skill --help` prints skill-command help.
 
-`porter skill` accepts no positional arguments or command-specific flags. It prints the Skills CLI install command and canonical skill URL offline. The URL addresses the original repository and does not establish publication of this Rust migration.
+`porter skill` prints the Skills CLI install command and canonical skill URL offline. The URL addresses the original repository and does not establish publication of this Rust migration.
 
 `AGENT=1`, `AGENT=true`, or `AGENT=yes` selects compact formatting. Every agent help screen begins with the alert to read `AGENT=1 porter skill`. The interactive display marks the selected row with `* ` in agent mode and `> ` in human mode. Metadata and raw version output have identical bytes in both modes. Runtime errors are printed once to stderr with `ERR:` in agent mode or `[ERROR]` in human mode. Success exits 0; arguments, unsupported runtime, terminal, rendering, event, or restoration failures exit 1. Runtime failures print no usage screen.
 
@@ -32,6 +32,12 @@ porter
 AGENT=1 porter --help
 porter --version
 ```
+
+## Skill installation and shell completion
+
+- `porter skill install <dir>` downloads the configured skill and its companion files using Git. It creates missing parent directories, rejects an existing `<dir>/porter`, and prints `installed: <path>` on success.
+- `porter completion <shell>` writes the script to stdout in either output mode. Shells are `bash`, `elvish`, `fish`, `powershell`, and `zsh`.
+- `porter help skill install` and `porter help completion` display the corresponding command help.
 
 ## Contributing fixes
 

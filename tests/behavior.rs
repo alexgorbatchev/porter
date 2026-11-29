@@ -544,3 +544,32 @@ fn native_netlink_decoding_rejects_partial_and_failed_dumps() {
 }
 
 const INSTALL_TEXT: &str = "Install the porter skill using the Skills CLI:\n\n  npx skills add alexgorbatchev/porter --skill porter\n\nSkill:\n\n  https://github.com/alexgorbatchev/porter/tree/main/skills/porter\n";
+
+#[test]
+fn shared_cli_commands_expose_completion_and_skill_install() {
+    let invoke = |agent: &str, args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_porter"))
+            .env("AGENT", agent)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let bash = invoke("0", &["completion", "bash"]);
+    assert!(
+        bash.status.success(),
+        "{}",
+        String::from_utf8_lossy(&bash.stderr)
+    );
+    assert!(bash.stderr.is_empty());
+    let script = String::from_utf8(bash.stdout).unwrap();
+    assert!(script.contains("complete "));
+    assert!(script.contains("skill"));
+    assert!(script.contains("install"));
+    let agent = invoke("1", &["completion", "bash"]);
+    assert!(agent.status.success());
+    assert_eq!(agent.stdout, script.as_bytes());
+
+    let install = invoke("0", &["help", "skill", "install"]);
+    assert!(install.status.success());
+    assert!(String::from_utf8(install.stdout).unwrap().contains("<dir>"));
+}
