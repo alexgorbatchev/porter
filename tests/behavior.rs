@@ -543,7 +543,7 @@ fn native_netlink_decoding_rejects_partial_and_failed_dumps() {
     assert!(apply_datagram(&bytes, 3, &mut listeners).is_err());
 }
 
-const INSTALL_TEXT: &str = "Install the porter skill using the Skills CLI:\n\n  npx skills add alexgorbatchev/porter --skill porter\n\nSkill:\n\n  https://github.com/alexgorbatchev/porter/tree/main/skills/porter\n";
+const INSTALL_TEXT: &str = "Install the porter skill using the Skills CLI:\n\n  npx skills add alexgorbatchev/porter-cli-rust --skill porter\n\nSkill:\n\n  https://github.com/alexgorbatchev/porter-cli-rust/tree/main/skills/porter\n";
 
 #[test]
 fn shared_cli_commands_expose_completion_and_skill_install() {
