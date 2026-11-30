@@ -1,6 +1,6 @@
-.tmp/
-.workspaces/
-dist/
-bin/
-coverage.out
-/porter
+/target/
+/bin/
+/.tmp/
+/.cache/
+/.codegraph/
+/.pi-subagents/

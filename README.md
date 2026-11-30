@@ -1,74 +1,66 @@
-# `porter`
+`porter` shows listening TCP ports for Linux processes working in the current directory or its descendants. It helps developers inspect local servers and stop a selected process from an interactive terminal.
 
-`porter` is a Linux CLI that shows listening TCP ports owned by processes whose current working directory matches the directory where `porter` is started, or one of its descendants.
+# What It Does
 
-It is aimed at local development workflows where commands such as `bun dev`, `vite`, `go run`, or `python -m http.server` are launched from a repo and you want to see which PIDs are still serving ports.
+- **Inspect listeners:** Show process IDs, TCP ports, and commands for matching working directories.
+- **Follow changes:** Refresh automatically and keep the selected process visible.
+- **Stop a process:** Send SIGTERM with `x` to the selected row.
 
-## Quick start
+# How It Works
 
-Run `porter` from the project directory you want to inspect:
+- Change into the directory you want to inspect and run `porter`.
+- Move between rows with `j`/`k` or the arrow keys.
+- Press `r` to refresh, `x` to send SIGTERM, or `q`/Ctrl-C to quit.
+
+# How it Really Works
+
+- Linux socket diagnostics identify IPv4 and IPv6 TCP listeners; process file descriptors identify their owners. Permissions can hide some processes.
+- Matching uses each process's current working directory. It does not identify where a process was originally launched.
+- Rows refresh every 750 milliseconds and 200 milliseconds after a signal. Errors and signal results appear in the status line.
+- SIGTERM targets a retained kernel process handle. A process that reuses an exited process's ID cannot receive a signal through its old handle. The signal affects the process, including its other ports.
+- Commands within this directory appear as relative paths; external executables appear by basename. Home paths use `~`; empty arguments and arguments containing whitespace or control characters are quoted. NUL padding after a rewritten process title is dropped. Text that does not fit ends with `...`.
+- The interface uses the actual terminal size, showing rows before the status and controls on short screens, and restores the terminal when quitting or returning an error. Both stdin and stdout must be terminals.
+- `AGENT=1` selects compact help and error formatting. Success returns exit 0; argument, terminal, rendering, event, and restoration failures return exit 1. The tool writes no persistent files or external network requests.
+
+# Prerequisites
+
+[Linux 5.3 or newer](https://man7.org/linux/man-pages/man2/pidfd_open.2.html), with socket diagnostics, `/proc`, and process-handle support. An interactive terminal is required.
+
+# Installation
+
+Download the archive for your architecture from [GitHub Releases](https://github.com/alexgorbatchev/porter/releases) and put the `porter` executable on `PATH`. Releases cover Linux on amd64 and arm64. Contributor build instructions are in [AGENTS.md](AGENTS.md).
+
+# Quick Start
 
 ```sh
+cd project
 porter
+porter --help
 ```
 
-The dashboard lists:
-
-- `PID`
-- `PORT`
-- the started command, with absolute paths under the current directory rewritten relative to that directory
-
-If the listening process is running from a subdirectory, `porter` prefixes the command with that relative directory:
+Sample screen for a project with one local server:
 
 ```text
-1234  3000  apps/web $ node_modules/.bin/bun dev
+cwd ~/project
+  PID    PORT  COMMAND
+> 1234   3000  server .
+Tracking 1 listening process entries
+j/k: select  x: SIGTERM  r: refresh  q: quit
 ```
 
-## Controls
+# Options & Flags
 
-- `j` / `k`: move the selection down/up
-- `x`: send `SIGTERM` to the selected PID
-- `r`: refresh immediately
-- `q`: quit
+| Flag | Short | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--help` | `-h` | `false` | Print help |
+| `--version` | `-V` | `false` | Print the raw version |
 
-`porter` polls periodically and performs a quick follow-up refresh after sending `SIGTERM`.
+`porter skill` prints the installation command and URL for the [operational reference](skills/porter/SKILL.md).
 
-## Matching rules
+# Go Implementation
 
-`porter` uses Linux socket diagnostics plus `/proc` process metadata for discovery:
+Version 1.0.0 was written in Go. The last Go revision is on the `go-legacy` branch.
 
-- It queries `NETLINK_SOCK_DIAG` (`sock_diag(7)`) for listening TCP sockets.
-- It matches socket inodes against `/proc/<pid>/fd/*` symlinks.
-- It filters processes by `/proc/<pid>/cwd`.
+# License
 
-Important limitation: `/proc/<pid>/cwd` is the process's **current** working directory, not a historical “started from here” record. If a process changes directory after launch, `porter` can only report the current location that Linux exposes.
-
-`porter` skips processes whose `/proc` metadata is unreadable instead of failing the whole dashboard refresh.
-
-## Development
-
-Go 1.26 or newer is required for local development.
-
-Common commands are available through `just`:
-
-- Run CLI: `just run`
-- Help: `just help`
-- Version: `just version`
-- Test: `just test`
-- Vet: `just vet`
-- Lint: `just lint`
-- Build: `just build`
-- Full verification: `just verify`
-
-`just build` writes the CLI binary to `bin/porter`.
-
-Equivalent Go commands:
-
-- Test: `go test ./...`
-- Vet: `go vet ./...`
-- Lint: `golangci-lint run`
-- Build: `mkdir -p bin && go build -o bin/porter ./cmd/porter`
-
-## Releases
-
-GitHub Actions workflows are included for CI and tagged releases. Release builds inject the runtime version into `main.version`, so `porter --version` reports the tag value in published binaries.
+[MIT License](LICENSE), copyright 2026 Alex Gorbatchev.

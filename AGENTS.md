@@ -1,42 +1,30 @@
+---
+created_on: 2026-10-14 15:17
+last_modified: 2026-11-30 12:00
+status: current
+---
+
 # porter
 
-Linux Go CLI that lists listening TCP ports for processes whose current working directory matches the current repo directory or one of its descendants.
+Linux interactive TCP listener inspector. Inherit [../AGENTS.md](../AGENTS.md). The final Go implementation is on the `go-legacy` branch.
 
 ## Commands
-- Just list: `just`
-- Run: `just run`
-- Help: `just help`
-- Version: `just version`
-- Verify: `just verify`
-- Test: `go test ./...`
-- Vet: `go vet ./...`
-- Lint: `golangci-lint run`
-- Build: `mkdir -p bin && go build -o bin/porter ./cmd/porter`
-- Run directly: `go run ./cmd/porter`
 
-## Setup
-- Use Go 1.26+.
-- The CLI is Linux-only at runtime because listener discovery uses Linux socket diagnostics and `/proc` process metadata.
-- Local runs print `porter dev`; tagged release binaries get their version from GoReleaser via `-X main.version={{.Version}}`.
+- Prepare development dependencies: `just setup`.
+- Build: `just build` writes `bin/porter`.
+- Run: `just run`; agent mode: `just run-ai`.
+- Test: `just test`; strict lint: `just lint`; full gate: `just check`.
+- Coverage: `just coverage`, at least 90% lines.
+- Native interactive inspection uses the termctrl skill and project `.tmp/` evidence.
 
-## Conventions
-- Keep OS wiring in `cmd/porter/main.go`; keep flags, terminal loop, and rendering in `internal/cli/`.
-- Keep socket-diag listener discovery, `/proc` process inspection, and command formatting in `internal/procfs/`.
-- Show commands relative to the current cwd when absolute paths fall under that tree.
+## Contracts
 
-## Gotchas
-- `/proc/<pid>/cwd` is the process's current working directory, not a durable launch-origin record; do not claim stronger semantics than Linux provides.
-- `x` sends `SIGTERM`, not `SIGKILL`; if stronger kill semantics are needed, treat that as a product change and ask first.
-
-## Boundaries
-- Always: run `go test ./...`, `go vet ./...`, and `go build ./...` after changing Go code or GitHub workflows.
-- Ask first: module path changes, dependency additions, signal-semantics changes, or any attempt to support non-Linux platforms.
-- Never: commit `.tmp/`, commit `dist/`, or shell out to `lsof`/`ss` for core listener discovery without approval.
-
-## References
-- `README.md`
-- `internal/cli/run.go`
-- `internal/procfs/listeners.go`
-- `.github/workflows/ci.yml`
-- `.github/workflows/release.yml`
-- `.goreleaser.yml`
+- Keep Linux-only listener discovery on native NETLINK_SOCK_DIAG with IPv4 and IPv6 TCP_LISTEN requests. Use maintained packet codecs; reject malformed, failed, overrun, and interrupted dumps instead of presenting a partial result as complete.
+- Use procfs native process directory handles for cwd, descriptors, and command bytes. Preserve empty NUL-delimited arguments, drop trailing NUL padding left by rewritten process titles, and quote control characters before display. Match descendant path components, including legitimate names beginning `..`.
+- Acquire pidfd handles before reading process metadata; keep them with the displayed rows. Send only SIGTERM through pidfd_send_signal. Never replace process handles with numeric kill calls that can target a reused PID.
+- Preserve the original 750ms refresh and 200ms signal follow-up. Use native crossterm polling and event decoding; keep the loop free of detached blocking input readers. Keys with modifiers other than Ctrl-C do nothing, so `x` alone can signal.
+- Render with native Ratatui tables, actual terminal dimensions, and a visible status line. Give rows priority over the status and controls on short screens, so the process `x` signals is visible. Return render/event/restoration failures, restoring the terminal before reporting at the single `entry` boundary.
+- Use cli-command-kit for clap help, skill pointers, agent output, and home folding. Update `skills/porter/SKILL.md` and its `last_modified` with any command, argument, flag, default, environment, output, or side-effect change; verify against live command metadata.
+- Runtime-result changes require a behavioral test-file change and at least 90% line coverage; scripts are excluded. Prove regressions by disabling behavior, restore it, and rerun the gate.
+- Signal tests must create their own disposable listener processes and operate only on their retained handles. Use the system temporary directory for test fixtures and keep development scratch in `.tmp/`; scope formatters to this package.
+- Never publish releases, tags, packages, or deployments without explicit authorization. `.github/workflows/release.yml` publishes an annotated `v*` tag whose message becomes the release notes; its name must match the crate version. Releases are Linux-only (amd64 and arm64).

@@ -1,35 +1,31 @@
 default:
     @just --list
 
-run:
-    go run ./cmd/porter
+# Prepare development dependencies
+setup:
+    rustup component add clippy rustfmt llvm-tools-preview
+    command -v cargo-llvm-cov >/dev/null || cargo install --locked cargo-llvm-cov
+    cargo fetch --locked
 
-help:
-    go run ./cmd/porter --help
+run *args:
+    cargo run --bin porter -- {{args}}
 
-version:
-    go run ./cmd/porter --version
-
-test:
-    go test ./...
-
-vet:
-    go vet ./...
-
-lint:
-    golangci-lint run
+run-ai *args:
+    AGENT=1 cargo run --bin porter -- {{args}}
 
 build:
+    cargo build --locked --release --bin porter
     mkdir -p bin
-    go build -o bin/porter ./cmd/porter
+    cp target/release/porter bin/porter
 
-verify:
-    go mod tidy -diff
-    go build ./...
-    go vet ./...
-    go test -race ./...
-    golangci-lint run
+test:
+    cargo test --locked --all-targets
 
-# Download project dependencies for local development
-setup:
-    go mod download
+lint:
+    rustfmt --check --edition 2024 --config skip_children=true src/lib.rs src/main.rs src/process.rs src/socket_diag.rs src/ui.rs tests/behavior.rs
+    cargo clippy --locked --all-targets -- -D warnings
+
+coverage:
+    cargo llvm-cov --locked --all-targets --fail-under-lines 90
+
+check: lint test coverage
