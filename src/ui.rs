@@ -1,12 +1,12 @@
 use crate::process::{Entry, Scanner};
 use anyhow::Result;
-use cli_command_kit::Mode;
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout},
     style::{Modifier, Style},
-    widgets::{Paragraph, Row, Table, TableState},
+    text::Span,
+    widgets::{HighlightSpacing, Paragraph, Row, Table, TableState},
 };
 use std::{
     path::Path,
@@ -30,8 +30,11 @@ pub fn action(event: Event) -> Action {
     if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
         return Action::None;
     }
-    if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+    if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL {
         return Action::Quit;
+    }
+    if !key.modifiers.is_empty() {
+        return Action::None;
     }
     match key.code {
         KeyCode::Char('j') | KeyCode::Down => Action::Down,
@@ -41,6 +44,20 @@ pub fn action(event: Event) -> Action {
         KeyCode::Char('q') => Action::Quit,
         _ => Action::None,
     }
+}
+
+/// Shortens text to `width` columns, ending it with `...` when it does not fit.
+fn truncate(text: &str, width: usize) -> String {
+    let measure = |text: &str| Span::raw(text).width();
+    if measure(text) <= width {
+        return text.into();
+    }
+    let ellipsis = if width > 3 { "..." } else { "" };
+    let mut end = text.len();
+    while measure(&text[..end]) + ellipsis.len() > width {
+        end = text[..end].char_indices().next_back().map_or(0, |(i, _)| i);
+    }
+    format!("{}{ellipsis}", &text[..end])
 }
 
 #[derive(Default)]
@@ -82,7 +99,8 @@ impl Dashboard {
         }
     }
 
-    pub fn apply(&mut self, action: Action) {
+    /// Applies an action and reports whether it sent a signal.
+    pub fn apply(&mut self, action: Action) -> bool {
         match action {
             Action::Up => self
                 .table
@@ -93,54 +111,75 @@ impl Dashboard {
                     .map(|index| (index + 1).min(self.entries.len().saturating_sub(1))),
             ),
             Action::Terminate => {
-                self.status = match self
+                let (sent, status) = match self
                     .table
                     .selected()
                     .and_then(|index| self.entries.get(index))
                 {
-                    None => "no process selected".into(),
+                    None => (false, "no process selected".into()),
                     Some(entry) => match entry.terminate() {
-                        Ok(()) => {
-                            format!("Sent SIGTERM to PID {} on port {}", entry.pid, entry.port)
-                        }
-                        Err(error) => format!("{error:#}"),
+                        Ok(()) => (
+                            true,
+                            format!("Sent SIGTERM to PID {} on port {}", entry.pid, entry.port),
+                        ),
+                        Err(error) => (false, format!("{error:#}")),
                     },
                 };
+                self.status = status;
+                return sent;
             }
             _ => {}
         }
+        false
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, cwd: &Path, mode: Mode) {
+    pub fn draw(&mut self, frame: &mut Frame, cwd: &Path) {
+        let height = frame.area().height;
+        // Rows come first on short screens, so the process `x` signals is visible.
         let [header, list, status, controls] = Layout::vertical([
-            Constraint::Length(1),
+            Constraint::Length(u16::from(height >= 3)),
             Constraint::Min(0),
-            Constraint::Length(1),
-            Constraint::Length(1),
+            Constraint::Length(u16::from(height >= 4)),
+            Constraint::Length(u16::from(height >= 5)),
         ])
         .areas(frame.area());
         frame.render_widget(
-            Paragraph::new(format!("cwd {}", cli_command_kit::display_path(cwd))),
+            Paragraph::new(truncate(
+                &format!("cwd {}", cli_command_kit::display_path(cwd)),
+                usize::from(header.width),
+            )),
             header,
         );
+        let widths = [
+            self.entries
+                .iter()
+                .map(|entry| entry.pid.to_string().len())
+                .max()
+                .unwrap_or(0)
+                .max(6) as u16,
+            5,
+        ];
+        // The selection marker takes two columns and each column is followed by one.
+        let command_width = usize::from(list.width.saturating_sub(widths[0] + widths[1] + 4));
         let rows = self.entries.iter().map(|entry| {
             Row::new(vec![
                 entry.pid.to_string(),
                 entry.port.to_string(),
-                entry.command.clone(),
+                truncate(&entry.command, command_width),
             ])
         });
         let table = Table::new(
             rows,
             [
-                Constraint::Length(7),
-                Constraint::Length(6),
+                Constraint::Length(widths[0]),
+                Constraint::Length(widths[1]),
                 Constraint::Min(0),
             ],
         )
         .header(Row::new(["PID", "PORT", "COMMAND"]))
         .row_highlight_style(Style::default().add_modifier(Modifier::REVERSED))
-        .highlight_symbol(if mode == Mode::Human { "> " } else { "* " });
+        .highlight_symbol("> ")
+        .highlight_spacing(HighlightSpacing::Always);
         frame.render_stateful_widget(table, list, &mut self.table);
         frame.render_widget(Paragraph::new(self.status.clone()), status);
         frame.render_widget(
@@ -150,7 +189,7 @@ impl Dashboard {
     }
 }
 
-pub fn run(cwd: &Path, mode: Mode) -> Result<()> {
+pub fn run(cwd: &Path) -> Result<()> {
     let scanner = Scanner::new(cwd.into());
     let mut dashboard = Dashboard::default();
     dashboard.replace(scanner.scan());
@@ -165,7 +204,7 @@ pub fn run(cwd: &Path, mode: Mode) -> Result<()> {
         let mut refresh_at = Instant::now() + Duration::from_millis(750);
         let mut follow_up = None;
         loop {
-            terminal.draw(|frame| dashboard.draw(frame, cwd, mode))?;
+            terminal.draw(|frame| dashboard.draw(frame, cwd))?;
             let wake = follow_up.map_or(refresh_at, |follow_up: Instant| refresh_at.min(follow_up));
             if crossterm::event::poll(wake.saturating_duration_since(Instant::now()))? {
                 let action = action(crossterm::event::read()?);
@@ -174,10 +213,7 @@ pub fn run(cwd: &Path, mode: Mode) -> Result<()> {
                 }
                 if action == Action::Refresh {
                     dashboard.replace(scanner.scan());
-                } else {
-                    dashboard.apply(action);
-                }
-                if action == Action::Terminate {
+                } else if dashboard.apply(action) {
                     follow_up = Some(Instant::now() + Duration::from_millis(200));
                 }
             }

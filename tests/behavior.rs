@@ -41,6 +41,32 @@ fn root_matching_obeys_path_components_and_command_arguments() {
         "server"
     );
     assert_eq!(display_command(root, root, b"", None), "<unknown>");
+    // A rewritten process title pads the original argument buffer with NULs.
+    assert_eq!(
+        display_command(root, root, b"nginx: worker\0\0\0\0", None),
+        "\"nginx: worker\""
+    );
+    assert_eq!(
+        display_command(root, root, b"\0\0\0", Some(Path::new("/usr/bin/server"))),
+        "server"
+    );
+    assert_eq!(
+        display_command(
+            root,
+            root,
+            b"/work/repo/a/../server\0/work/repo/a/../d\0/work/repo/./b/\0/work/repo/../c\0/work/repo\0",
+            None
+        ),
+        "server d b /work/repo/../c ."
+    );
+    assert_eq!(
+        display_command(root, Path::new("/work/repo/my web"), b"server\0", None),
+        "my web $ server"
+    );
+    assert_eq!(
+        display_command(root, Path::new("/work/repo/my\nweb"), b"server\0", None),
+        "\"my\\nweb\" $ server"
+    );
     assert_eq!(
         display_command(root, root, b"relative\0last", None),
         "relative last"
@@ -76,32 +102,56 @@ fn native_sock_diag_finds_current_ipv4_and_ipv6_listeners() {
     );
 }
 
+/// A disposable listener process that cannot outlive its test.
+struct Listener(std::process::Child);
+
+impl Listener {
+    fn spawn(directory: &Path) -> Self {
+        use std::io::BufRead;
+        let mut child = Self(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "listener_child", "--nocapture"])
+                .env("PORTER_TEST_CHILD", "1")
+                .current_dir(directory)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut reader = std::io::BufReader::new(child.0.stdout.take().unwrap());
+        let mut line = String::new();
+        while !line.contains("READY") {
+            line.clear();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+        }
+        child
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[test]
 fn process_handles_signal_only_the_disposable_selected_child() {
-    let directory = tempfile::tempdir_in(".tmp").unwrap();
+    let directory = tempfile::tempdir().unwrap();
     let directory = directory.path().canonicalize().unwrap();
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", "listener_child", "--nocapture"])
-        .env("PORTER_TEST_CHILD", "1")
-        .current_dir(&directory)
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut line = String::new();
-    use std::io::BufRead;
-    let mut reader = std::io::BufReader::new(child.stdout.take().unwrap());
-    while !line.contains("READY") {
-        line.clear();
-        assert!(reader.read_line(&mut line).unwrap() > 0);
-    }
+    let mut child = Listener::spawn(&directory);
     let rows = Scanner::new(directory).scan().unwrap();
     let row = rows
         .iter()
-        .find(|row| row.pid == child.id() as i32)
+        .find(|row| row.pid == child.0.id() as i32)
         .unwrap();
-    row.terminate().unwrap();
-    assert!(!child.wait().unwrap().success());
+    let row = row.clone();
+    let mut state = Dashboard::default();
+    state.replace(Ok(rows));
+    assert!(!state.apply(Action::Down));
+    assert!(state.apply(Action::Terminate));
+    assert!(!child.0.wait().unwrap().success());
     assert!(row.terminate().is_err());
+    assert!(!state.apply(Action::Terminate), "the process has exited");
 }
 
 #[test]
@@ -132,16 +182,12 @@ fn dashboard_renders_status_selection_and_tiny_screens() {
     state.apply(Action::Up);
     for (width, height) in [(100, 10), (15, 3), (1, 1), (0, 0)] {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|frame| state.draw(frame, &root, Mode::Human))
-            .unwrap();
+        terminal.draw(|frame| state.draw(frame, &root)).unwrap();
         assert_eq!(terminal.backend().buffer().area.width, width);
     }
     let mut terminal = Terminal::new(TestBackend::new(100, 10)).unwrap();
     state.replace(Err(anyhow::anyhow!("fixture scanner failure")));
-    terminal
-        .draw(|frame| state.draw(frame, &root, Mode::Agent))
-        .unwrap();
+    terminal.draw(|frame| state.draw(frame, &root)).unwrap();
     let text = terminal
         .backend()
         .buffer()
@@ -154,10 +200,8 @@ fn dashboard_renders_status_selection_and_tiny_screens() {
     empty.replace(Ok(Vec::new()));
     empty.apply(Action::Down);
     empty.apply(Action::Up);
-    empty.apply(Action::Terminate);
-    terminal
-        .draw(|frame| empty.draw(frame, &root, Mode::Human))
-        .unwrap();
+    assert!(!empty.apply(Action::Terminate));
+    terminal.draw(|frame| empty.draw(frame, &root)).unwrap();
     let text = terminal
         .backend()
         .buffer()
@@ -167,6 +211,52 @@ fn dashboard_renders_status_selection_and_tiny_screens() {
         .collect::<String>();
     assert!(text.contains("no process selected"), "{text}");
     drop(listener);
+}
+
+#[test]
+fn rows_are_truncated_and_stay_visible_on_short_screens() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let directory = tempfile::tempdir().unwrap();
+    let directory = directory.path().canonicalize().unwrap();
+    let child = Listener::spawn(&directory);
+    let rows = Scanner::new(directory.clone()).scan().unwrap();
+    assert_eq!(rows.len(), 1);
+    let mut state = Dashboard::default();
+    state.replace(Ok(rows));
+    let mut screen = |width: u16, height: u16| {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| state.draw(frame, &directory))
+            .unwrap();
+        let cells = &terminal.backend().buffer().content;
+        cells
+            .chunks(usize::from(width))
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+            .map(|row| row.trim_end().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let wide = screen(200, 10);
+    let pid = child.0.id();
+    assert!(wide[0].starts_with("cwd /"), "{wide:?}");
+    assert!(wide[1].starts_with("  PID"), "{wide:?}");
+    assert!(wide[2].starts_with(&format!("> {pid:<6} ")), "{wide:?}");
+    assert!(wide[2].ends_with("--nocapture"), "{wide:?}");
+    assert!(wide[8].starts_with("Tracking 1 "), "{wide:?}");
+    assert!(wide[9].starts_with("j/k:"), "{wide:?}");
+    let narrow = screen(30, 5);
+    assert_eq!(narrow[2].chars().count(), 30, "{narrow:?}");
+    assert!(narrow[2].ends_with("..."), "{narrow:?}");
+    assert!(narrow[4].starts_with("j/k:"), "{narrow:?}");
+    for height in 2..5 {
+        let short = screen(40, height);
+        assert!(
+            short.iter().any(|line| line.starts_with("> ")),
+            "{height}: {short:?}"
+        );
+    }
+    assert!(screen(40, 4)[3].starts_with("Tracking 1 "));
+    assert!(screen(4, 5)[0].starts_with("c..."));
+    assert!(screen(3, 5)[0].starts_with("cwd"));
 }
 
 #[test]
@@ -194,6 +284,15 @@ fn native_key_events_match_controls() {
         ))),
         Action::Quit
     );
+    for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+        for code in ['x', 'q', 'r', 'j', 'k'] {
+            assert_eq!(
+                action(Event::Key(KeyEvent::new(KeyCode::Char(code), modifiers))),
+                Action::None,
+                "{modifiers:?} {code}"
+            );
+        }
+    }
     assert_eq!(action(Event::Resize(10, 2)), Action::None);
     let mut key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
     key.kind = KeyEventKind::Release;
@@ -222,7 +321,11 @@ fn metadata_and_terminal_validation_work_in_both_modes() {
     for mode in [Mode::Human, Mode::Agent] {
         assert_eq!(
             invoke(&["porter", "--version"], false, mode),
-            (0, "0.1.0\n".into(), String::new())
+            (
+                0,
+                concat!(env!("CARGO_PKG_VERSION"), "\n").into(),
+                String::new()
+            )
         );
         assert_eq!(invoke(&["porter", "skill"], false, mode).1, INSTALL_TEXT);
         assert_eq!(invoke(&["porter"], false, mode).0, 1);
@@ -306,26 +409,13 @@ fn metadata_propagates_output_failures_and_native_binary_reports_once() {
 fn native_pty_refresh_resize_signal_and_quit_restore_terminal() {
     use portable_pty::{CommandBuilder, PtySize, native_pty_system};
     use std::{
-        io::{BufRead, Read},
-        process::{Command, Stdio},
+        io::Read,
         sync::mpsc,
         time::{Duration, Instant},
     };
-    let directory = tempfile::tempdir_in(".tmp").unwrap();
+    let directory = tempfile::tempdir().unwrap();
     let directory = directory.path().canonicalize().unwrap();
-    let mut fixture = Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", "listener_child", "--nocapture"])
-        .env("PORTER_TEST_CHILD", "1")
-        .current_dir(&directory)
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut reader = std::io::BufReader::new(fixture.stdout.take().unwrap());
-    let mut line = String::new();
-    while !line.contains("READY") {
-        line.clear();
-        assert!(reader.read_line(&mut line).unwrap() > 0);
-    }
+    let mut fixture = Listener::spawn(&directory);
     let pair = native_pty_system()
         .openpty(PtySize {
             rows: 10,
@@ -354,7 +444,7 @@ fn native_pty_refresh_resize_signal_and_quit_restore_terminal() {
     let mut captured = Vec::new();
     let wait_for = |needle: &str, captured: &mut Vec<u8>| {
         let deadline = Instant::now() + Duration::from_secs(10);
-        let mut parser = vt100::Parser::new(10, 100, 0);
+        let mut parser = vt100::Parser::new(10.try_into().unwrap(), 100.try_into().unwrap(), 0);
         parser.process(captured);
         while !parser.screen().contents().contains(needle) {
             let bytes = rx
@@ -385,10 +475,15 @@ fn native_pty_refresh_resize_signal_and_quit_restore_terminal() {
             pixel_height: 0,
         })
         .unwrap();
+    // Ctrl-X and Alt-X are not the signal key.
+    writer.write_all(b"\x18\x1bxr").unwrap();
+    writer.flush().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(fixture.0.try_wait().unwrap().is_none());
     writer.write_all(b"x").unwrap();
     writer.flush().unwrap();
     wait_for("Sent SIGTERM", &mut captured);
-    assert!(!fixture.wait().unwrap().success());
+    assert!(!fixture.0.wait().unwrap().success());
     wait_for("No matching listening TCP ports under cwd", &mut captured);
     // Keep the session alive through the regular 750ms refresh too.
     captured.clear();
@@ -543,7 +638,7 @@ fn native_netlink_decoding_rejects_partial_and_failed_dumps() {
     assert!(apply_datagram(&bytes, 3, &mut listeners).is_err());
 }
 
-const INSTALL_TEXT: &str = "Install the porter skill using the Skills CLI:\n\n  npx skills add alexgorbatchev/porter-cli-rust --skill porter\n\nSkill:\n\n  https://github.com/alexgorbatchev/porter-cli-rust/tree/main/skills/porter\n";
+const INSTALL_TEXT: &str = "Install the porter skill using the Skills CLI:\n\n  npx skills add alexgorbatchev/porter --skill porter\n\nSkill:\n\n  https://github.com/alexgorbatchev/porter/tree/main/skills/porter\n";
 
 #[test]
 fn shared_cli_commands_expose_completion_and_skill_install() {

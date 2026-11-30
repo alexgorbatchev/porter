@@ -1,6 +1,6 @@
 [package]
 name = "porter-cli"
-version = "0.1.0"
+version = "1.1.0"
 edition = "2024"
 description = "Interactive Linux TCP listeners for the current directory"
 license = "MIT"
@@ -26,4 +26,4 @@ rustix = { version = "1.1.5", features = ["process", "fs", "net"] }
 [dev-dependencies]
 tempfile = "3.27.0"
 portable-pty = { version = "0.9.0", git = "https://github.com/alexgorbatchev/tui-frame-rust.git", rev = "3e3198f558f2d71e2f0e5b9c45bc559f26217378" }
-vt100 = "0.16.2"
+vt100 = "0.18"

@@ -18,8 +18,8 @@
 - Matching uses each process's current working directory. It does not identify where a process was originally launched.
 - Rows refresh every 750 milliseconds and 200 milliseconds after a signal. Errors and signal results appear in the status line.
 - SIGTERM targets a retained kernel process handle. A process that reuses an exited process's ID cannot receive a signal through its old handle. The signal affects the process, including its other ports.
-- Commands within this directory appear as relative paths; external executables appear by basename. Home paths use `~`; empty and control-containing arguments are quoted.
-- The interface uses the actual terminal size and restores the terminal when quitting or returning an error. Both stdin and stdout must be terminals.
+- Commands within this directory appear as relative paths; external executables appear by basename. Home paths use `~`; empty arguments and arguments containing whitespace or control characters are quoted. NUL padding after a rewritten process title is dropped. Text that does not fit ends with `...`.
+- The interface uses the actual terminal size, showing rows before the status and controls on short screens, and restores the terminal when quitting or returning an error. Both stdin and stdout must be terminals.
 - `AGENT=1` selects compact help and error formatting. Success returns exit 0; argument, terminal, rendering, event, and restoration failures return exit 1. The tool writes no persistent files or external network requests.
 
 # Prerequisites
@@ -28,7 +28,7 @@
 
 # Installation
 
-Rust release binaries are unpublished. Contributor commands are in [AGENTS.md](AGENTS.md). The canonical [source repository](https://github.com/alexgorbatchev/porter) and skill pointer do not establish publication of this Rust implementation.
+Download the archive for your architecture from [GitHub Releases](https://github.com/alexgorbatchev/porter/releases) and put the `porter` executable on `PATH`. Releases cover Linux on amd64 and arm64. Contributor build instructions are in [AGENTS.md](AGENTS.md).
 
 # Quick Start
 
@@ -42,8 +42,8 @@ Sample screen for a project with one local server:
 
 ```text
 cwd ~/project
-  PID     PORT   COMMAND
-> 1234    3000   server .
+  PID    PORT  COMMAND
+> 1234   3000  server .
 Tracking 1 listening process entries
 j/k: select  x: SIGTERM  r: refresh  q: quit
 ```
@@ -56,6 +56,10 @@ j/k: select  x: SIGTERM  r: refresh  q: quit
 | `--version` | `-V` | `false` | Print the raw version |
 
 `porter skill` prints the installation command and URL for the [operational reference](skills/porter/SKILL.md).
+
+# Go Implementation
+
+Version 1.0.0 was written in Go. The last Go revision is on the `go-legacy` branch.
 
 # License
 

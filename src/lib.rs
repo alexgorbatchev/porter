@@ -1,4 +1,6 @@
-use anyhow::{Context, Result, bail};
+#[cfg(target_os = "linux")]
+use anyhow::Context;
+use anyhow::{Result, bail};
 use cli_command_kit::{
     HelpOptions, Mode,
     clap::{Arg, ArgAction, Command},
@@ -27,7 +29,7 @@ pub fn command() -> Command {
 pub fn help_options() -> HelpOptions {
     HelpOptions {
         skill: Some(
-            cli_command_kit::SkillSource::new("alexgorbatchev/porter-cli-rust", "main")
+            cli_command_kit::SkillSource::new("alexgorbatchev/porter", "main")
                 .expect("the fixed skill source names a GitHub repository"),
         ),
         ..HelpOptions::default()
@@ -40,7 +42,6 @@ fn perform(
     options: &HelpOptions,
     terminal: bool,
     output: &mut impl Write,
-    mode: Mode,
 ) -> Result<()> {
     if cli_command_kit::write_completion(root, matches, output)?
         || cli_command_kit::write_skill(root, matches, options, output)?
@@ -51,19 +52,16 @@ fn perform(
         writeln!(output, "{}", env!("CARGO_PKG_VERSION"))?;
         return Ok(());
     }
-    if !terminal {
-        bail!("porter requires an interactive terminal on stdin and stdout");
-    }
     #[cfg(target_os = "linux")]
     {
-        ui::run(
-            &std::env::current_dir().context("read current directory")?,
-            mode,
-        )
+        if !terminal {
+            bail!("porter requires an interactive terminal on stdin and stdout");
+        }
+        ui::run(&std::env::current_dir().context("read current directory")?)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = mode;
+        let _ = terminal;
         bail!("porter supports Linux only: socket diagnostics and /proc are required");
     }
 }
@@ -79,7 +77,7 @@ pub fn entry(
     let mut root =
         cli_command_kit::setup(command(), mode, &options).expect("valid static command tree");
     let result = match root.try_get_matches_from_mut(args) {
-        Ok(matches) => perform(&matches, &root, &options, terminal, output, mode),
+        Ok(matches) => perform(&matches, &root, &options, terminal, output),
         Err(error) if !error.use_stderr() => output
             .write_all(error.to_string().as_bytes())
             .map_err(Into::into),

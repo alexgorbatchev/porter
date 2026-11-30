@@ -30,11 +30,23 @@ impl Entry {
 }
 
 pub fn within_root(root: &Path, candidate: &Path) -> bool {
-    !root.as_os_str().is_empty()
-        && !candidate
-            .components()
-            .any(|part| part == Component::ParentDir)
-        && candidate.starts_with(root)
+    relative(root, candidate).is_some()
+}
+
+/// Resolves `.` and `..` lexically and returns the path below `root`.
+fn relative(root: &Path, candidate: &Path) -> Option<PathBuf> {
+    if root.as_os_str().is_empty() || !candidate.is_absolute() {
+        return None;
+    }
+    let mut clean = PathBuf::new();
+    for part in candidate.components() {
+        if part == Component::ParentDir {
+            clean.pop();
+        } else {
+            clean.push(part);
+        }
+    }
+    clean.strip_prefix(root).ok().map(Path::to_owned)
 }
 
 fn quote(value: &str) -> String {
@@ -51,11 +63,8 @@ fn quote(value: &str) -> String {
 
 fn display_part(root: &Path, text: &str, executable: bool) -> String {
     let path = Path::new(text);
-    let text = if within_root(root, path) {
-        path.strip_prefix(root)
-            .expect("verified prefix")
-            .to_string_lossy()
-            .into_owned()
+    let text = if let Some(path) = relative(root, path) {
+        path.to_string_lossy().into_owned()
     } else if executable && path.is_absolute() {
         path.file_name()
             .unwrap_or(path.as_os_str())
@@ -70,7 +79,9 @@ fn display_part(root: &Path, text: &str, executable: bool) -> String {
 }
 
 pub fn display_command(root: &Path, cwd: &Path, bytes: &[u8], executable: Option<&Path>) -> String {
-    let bytes = bytes.strip_suffix(&[0]).unwrap_or(bytes);
+    // Processes that rewrite their title pad the rest of the buffer with NULs.
+    let end = bytes.iter().rposition(|byte| *byte != 0);
+    let bytes = &bytes[..end.map_or(0, |end| end + 1)];
     let parts = if bytes.is_empty() {
         Vec::new()
     } else {
@@ -101,18 +112,27 @@ pub fn display_command(root: &Path, cwd: &Path, bytes: &[u8], executable: Option
     if relative.as_os_str().is_empty() {
         command
     } else {
-        format!(
-            "{} $ {command}",
-            quote(&cli_command_kit::display_path(relative))
-        )
+        let prefix = cli_command_kit::display_path(relative);
+        if prefix.chars().any(char::is_control) {
+            format!("{} $ {command}", quote(&prefix))
+        } else {
+            format!("{prefix} $ {command}")
+        }
     }
 }
 
+/// Whether the process exited or hides its metadata.
 fn ignorable(error: &ProcError) -> bool {
-    matches!(
-        error,
-        ProcError::NotFound(_) | ProcError::PermissionDenied(_) | ProcError::Incomplete(_)
-    )
+    match error {
+        ProcError::NotFound(_) | ProcError::PermissionDenied(_) | ProcError::Incomplete(_) => true,
+        ProcError::Io(error, _) => gone(error),
+        _ => false,
+    }
+}
+
+/// Reads through a held handle fail with ESRCH once the process has exited.
+fn gone(error: &std::io::Error) -> bool {
+    error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
 }
 
 pub struct Scanner {
@@ -149,8 +169,11 @@ impl Scanner {
             };
             match self.process(pid.as_raw_nonzero().get(), handle, &ports) {
                 Ok(mut entries) => rows.append(&mut entries),
-                Err(error) if error.downcast_ref::<ProcError>().is_some_and(ignorable) => continue,
-                Err(error) => return Err(error),
+                Err(error) if ignorable(&error) => continue,
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("read process {}", pid.as_raw_nonzero()));
+                }
             }
         }
         rows.sort_by(|left, right| {
@@ -164,7 +187,7 @@ impl Scanner {
         pid: i32,
         handle: Arc<OwnedFd>,
         listeners: &crate::socket_diag::Listeners,
-    ) -> Result<Vec<Entry>> {
+    ) -> Result<Vec<Entry>, ProcError> {
         let process = Process::new(pid)?;
         let cwd = process.cwd()?;
         if !within_root(&self.root, &cwd) {
@@ -175,7 +198,7 @@ impl Scanner {
             let fd = match fd {
                 Ok(fd) => fd,
                 Err(error) if ignorable(&error) => continue,
-                Err(error) => return Err(error.into()),
+                Err(error) => return Err(error),
             };
             if let FDTarget::Socket(inode) = fd.target
                 && let Some(found) = listeners.get(&inode)
@@ -190,7 +213,7 @@ impl Scanner {
         process
             .open_relative("cmdline")?
             .read_to_end(&mut bytes)
-            .context("read process command")?;
+            .map_err(|error| ProcError::Io(error, None))?;
         let executable = if bytes.is_empty() {
             process.exe().ok()
         } else {
