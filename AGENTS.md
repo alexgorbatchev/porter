@@ -1,6 +1,6 @@
 ---
 created_on: 2026-10-14 15:17
-last_modified: 2026-11-30 12:00
+last_modified: 2026-12-03 15:58
 status: current
 ---
 
@@ -15,7 +15,7 @@ Linux interactive TCP listener inspector. Inherit [../AGENTS.md](../AGENTS.md). 
 - Run: `just run`; agent mode: `just run-ai`.
 - Test: `just test`; strict lint: `just lint`; full gate: `just check`.
 - Coverage: `just coverage`, at least 90% lines.
-- Native interactive inspection uses the termctrl skill and project `.tmp/` evidence.
+- Drive native interactive checks with `termctrl`. Capture the visible terminal window with `agent-snip` at matching terminal dimensions, compare the PNGs with `agent-snip image diff`, and keep working evidence in `.tmp/`.
 
 ## Contracts
 
