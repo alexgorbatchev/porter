@@ -735,7 +735,7 @@ checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
 [[package]]
 name = "portable-pty"
 version = "0.9.0"
-source = "git+https://github.com/alexgorbatchev/tui-frame-rust.git?rev=386e20c30c6c72d6d258b51673a5664a5827d286#386e20c30c6c72d6d258b51673a5664a5827d286"
+source = "git+https://github.com/alexgorbatchev/tui-frame-rust.git?rev=777659a90368542753d5daf4a34c52c383306cdd#777659a90368542753d5daf4a34c52c383306cdd"
 dependencies = [
  "anyhow",
  "bitflags 1.3.2",

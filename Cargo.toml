@@ -25,5 +25,5 @@ rustix = { version = "1.1.7", features = ["process", "fs", "net"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
-portable-pty = { version = "0.9.0", git = "https://github.com/alexgorbatchev/tui-frame-rust.git", rev = "386e20c30c6c72d6d258b51673a5664a5827d286" }
+portable-pty = { version = "0.9.0", git = "https://github.com/alexgorbatchev/tui-frame-rust.git", rev = "777659a90368542753d5daf4a34c52c383306cdd" }
 vt100 = "0.18"
